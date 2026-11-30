@@ -1,0 +1,2175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BINGO 100 — Multiplayer 10×10 Online Bingo</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Outfit & Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800;900&display=swap" rel="stylesheet">
+    <!-- Canvas Confetti -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <!-- PeerJS for Multi-Peer Star-Topology WebRTC Sync -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: radial-gradient(circle at top left, #1e1b4b, #0f172a 55%, #020617 100%);
+            color: #f8fafc;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+        h1, h2, h3, .font-display {
+            font-family: 'Outfit', sans-serif;
+        }
+
+        @keyframes stampIn {
+            0% { transform: scale(1.35) rotate(-6deg); opacity: 0.4; }
+            65% { transform: scale(0.94) rotate(2deg); opacity: 1; }
+            100% { transform: scale(1) rotate(0deg); opacity: 1; }
+        }
+        .animate-stamp {
+            animation: stampIn 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+
+        @keyframes floatReaction {
+            0% { transform: translateY(0) scale(0.8); opacity: 0; }
+            15% { transform: translateY(-10px) scale(1.15); opacity: 1; }
+            80% { transform: translateY(-85px) scale(1); opacity: 1; }
+            100% { transform: translateY(-120px) scale(0.9); opacity: 0; }
+        }
+        .animate-reaction {
+            animation: floatReaction 2.4s ease-out forwards;
+        }
+
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 14px rgba(99, 102, 241, 0.35); }
+            50% { box-shadow: 0 0 26px rgba(99, 102, 241, 0.8); }
+        }
+        .turn-glow {
+            animation: pulseGlow 2s infinite;
+        }
+
+        .bingo-tile-10 {
+            aspect-ratio: 1 / 1;
+            transition: transform 0.14s ease, background-color 0.18s ease, border-color 0.18s ease;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .bingo-tile-10:not(.marked):hover {
+            transform: scale(1.06);
+            z-index: 10;
+        }
+        .bingo-tile-10:not(.marked):active {
+            transform: scale(0.94);
+        }
+
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.68);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        /* Custom subtle scrollbars */
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+        ::-webkit-scrollbar-thumb { background: rgba(99, 102, 241, 0.45); border-radius: 9999px; }
+    </style>
+</head>
+<body class="flex flex-col justify-between">
+
+    <!-- Top Navigation / Header -->
+    <header class="w-full max-w-6xl mx-auto px-3 sm:px-4 pt-3 pb-2 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-lg shadow-indigo-500/30 font-display font-black text-lg text-white">
+                100
+            </div>
+            <div>
+                <h1 class="font-display font-extrabold text-lg sm:text-2xl tracking-tight bg-gradient-to-r from-white via-indigo-200 to-pink-200 bg-clip-text text-transparent leading-none">
+                    BINGO 100
+                </h1>
+                <p class="text-[11px] text-slate-400 hidden sm:block mt-0.5">Multiplayer 10×10 Arena (2–12+ Players)</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 sm:gap-2">
+            <!-- Live Connection Diagnostic Pill -->
+            <div id="syncStatusPill" class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-[11px] font-medium text-slate-300">
+                <span id="syncStatusDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                <span id="syncStatusLabel">Initializing...</span>
+            </div>
+
+            <!-- Room Badge (Hidden on home) -->
+            <button id="headerRoomBadge" onclick="copyInviteLink()" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-800/80 border border-slate-700 hover:border-indigo-500 text-xs font-medium text-slate-200 transition" title="Click to copy invite link">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span>Room: <strong id="headerRoomCode" class="font-mono text-amber-300">-----</strong></span>
+                <i class="ph ph-copy text-slate-400 ml-0.5"></i>
+            </button>
+
+            <!-- Sound Toggle -->
+            <button id="soundToggleBtn" onclick="toggleSound()" class="p-2.5 rounded-xl bg-slate-800/80 border border-slate-700/80 hover:bg-slate-700/80 text-slate-300 transition" title="Toggle Sound">
+                <i id="soundIcon" class="ph ph-speaker-high text-lg"></i>
+            </button>
+
+            <!-- Leave Room Button (Hidden on home) -->
+            <button id="leaveRoomBtn" onclick="leaveRoom()" class="hidden p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 hover:bg-rose-500/20 text-rose-400 transition" title="Leave Room">
+                <i class="ph ph-sign-out text-lg"></i>
+            </button>
+        </div>
+    </header>
+
+    <!-- Toast Notification Banner -->
+    <div id="toastContainer" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col items-center gap-2 w-full max-w-sm px-4"></div>
+
+    <!-- Floating Reactions Container -->
+    <div id="reactionOverlay" class="fixed inset-0 pointer-events-none z-40 overflow-hidden"></div>
+
+    <!-- MAIN CONTENT CONTAINER -->
+    <main class="w-full max-w-6xl mx-auto px-3 sm:px-4 py-3 flex-1 flex flex-col justify-center">
+
+        <!-- ==========================================
+             VIEW 1: HOME / CREATE OR JOIN LOBBY
+        =========================================== -->
+        <section id="viewHome" class="w-full max-w-md mx-auto space-y-5">
+            <div class="glass-panel rounded-3xl p-6 sm:p-8 shadow-2xl">
+                <div class="text-center mb-6">
+                    <span class="inline-block px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 text-xs font-semibold uppercase tracking-wider mb-3">
+                        2 to 12+ Players • 10×10 Grid
+                    </span>
+                    <h2 class="font-display text-2xl sm:text-3xl font-extrabold text-white">Multiplayer Bingo 100</h2>
+                    <p class="text-slate-400 text-sm mt-1">Create a party room and share the invite link or 5-character code with everyone.</p>
+                </div>
+
+                <!-- Player Name Input -->
+                <div class="space-y-1.5 mb-5">
+                    <label for="playerNameInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-400">Your Display Name</label>
+                    <div class="relative">
+                        <i class="ph ph-user absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-lg"></i>
+                        <input type="text" id="playerNameInput" maxlength="16" placeholder="Enter your name..." 
+                            class="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-900/80 border border-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 outline-none text-white placeholder-slate-500 font-medium transition">
+                    </div>
+                </div>
+
+                <!-- Mode Tabs: Create vs Join -->
+                <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-950/70 border border-slate-800 mb-5">
+                    <button type="button" id="tabCreateBtn" onclick="switchEntryTab('create')" class="py-2.5 rounded-xl font-bold text-xs sm:text-sm transition bg-indigo-600 text-white shadow">
+                        Create Room
+                    </button>
+                    <button type="button" id="tabJoinBtn" onclick="switchEntryTab('join')" class="py-2.5 rounded-xl font-bold text-xs sm:text-sm transition text-slate-400 hover:text-white">
+                        Join Room
+                    </button>
+                </div>
+
+                <!-- CREATE PANEL -->
+                <div id="panelCreate" class="space-y-4">
+                    <div class="p-3.5 rounded-2xl bg-slate-900/60 border border-slate-800 text-xs text-slate-300 space-y-1.5">
+                        <div class="flex items-center gap-2 font-semibold text-indigo-300">
+                            <i class="ph ph-users-three text-base"></i>
+                            <span>Multi-Player Party Lobby</span>
+                        </div>
+                        <p class="text-slate-400 leading-relaxed">
+                            Supports up to 12+ simultaneous players with numbers 1–100, customizable line goals, and live leaderboard.
+                        </p>
+                    </div>
+
+                    <button onclick="createNewRoom()" id="createRoomBtn" class="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 hover:opacity-95 text-white font-bold text-base shadow-lg shadow-purple-500/25 transition flex items-center justify-center gap-2">
+                        <i class="ph ph-plus-circle text-xl"></i>
+                        <span>Create Multiplayer Room</span>
+                    </button>
+                </div>
+
+                <!-- JOIN PANEL -->
+                <div id="panelJoin" class="hidden space-y-4">
+                    <div id="invitedNoticeBox" class="hidden p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300 flex items-center gap-2">
+                        <i class="ph ph-link-simple text-base shrink-0"></i>
+                        <span>Invite link detected! Enter your name and click <strong>Join Room</strong>.</span>
+                    </div>
+
+                    <div class="space-y-1.5">
+                        <label for="joinCodeInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-400">5-Character Room Code</label>
+                        <input type="text" id="joinCodeInput" maxlength="5" placeholder="e.g. B100X" 
+                            class="w-full px-4 py-3.5 rounded-xl bg-slate-900/90 border border-slate-700 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 outline-none text-white placeholder-slate-600 font-mono text-xl uppercase tracking-[0.25em] text-center font-black transition">
+                    </div>
+
+                    <button onclick="joinRoomByCode()" id="joinRoomBtn" class="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-bold text-base shadow-lg shadow-emerald-500/25 transition flex items-center justify-center gap-2">
+                        <i class="ph ph-game-controller text-xl"></i>
+                        <span>Join Game</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Connection Status Footer -->
+            <div class="text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                <span id="authStatusDot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                <span id="authStatusText">Initializing multiplayer hub...</span>
+            </div>
+        </section>
+
+        <!-- ==========================================
+             VIEW 2: MULTI-PLAYER LOBBY & 10x10 SETUP
+        =========================================== -->
+        <section id="viewLobby" class="hidden w-full max-w-5xl mx-auto space-y-5">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                
+                <!-- Left Column: Room Invite, Roster & Settings (5 cols) -->
+                <div class="lg:col-span-5 space-y-4">
+                    <!-- Share Invite Card -->
+                    <div class="glass-panel rounded-3xl p-5 shadow-xl space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold uppercase tracking-wider text-indigo-400">Invite Players</span>
+                            <span id="transportBadge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Live Mesh</span>
+                        </div>
+
+                        <div class="flex items-center justify-between bg-slate-900/90 border border-slate-700/80 rounded-2xl p-3">
+                            <div>
+                                <p class="text-[11px] text-slate-400">Room Code</p>
+                                <p id="lobbyRoomCode" class="font-mono text-2xl font-black tracking-widest text-amber-300">-----</p>
+                            </div>
+                            <button onclick="copyInviteLink()" class="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs sm:text-sm shadow-md shadow-indigo-600/30 transition flex items-center gap-1.5 active:scale-95">
+                                <i class="ph ph-copy text-base"></i>
+                                <span>Copy Link</span>
+                            </button>
+                        </div>
+
+                        <div class="space-y-1">
+                            <p class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Shareable Invite URL</p>
+                            <input type="text" id="shareableUrlDisplay" readonly onclick="this.select(); copyInviteLink();" 
+                                class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] font-mono text-slate-300 truncate cursor-pointer focus:outline-none focus:border-indigo-500">
+                        </div>
+                    </div>
+
+                    <!-- Connected Players Roster Card -->
+                    <div class="glass-panel rounded-3xl p-5 shadow-xl space-y-3">
+                        <div class="flex items-center justify-between">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">
+                                Players in Room (<span id="lobbyPlayerCount" class="text-indigo-400">1</span>/12)
+                            </h3>
+                            <span class="text-[11px] text-emerald-400 font-medium">Open Lobby</span>
+                        </div>
+                        
+                        <div id="lobbyRosterList" class="space-y-2 max-h-56 overflow-y-auto pr-1">
+                            <!-- Player cards injected by JS -->
+                        </div>
+                    </div>
+
+                    <!-- Host Match Configuration -->
+                    <div class="glass-panel rounded-3xl p-5 shadow-xl space-y-4">
+                        <div id="hostSettingsBox" class="space-y-3.5">
+                            <div>
+                                <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Win Condition</label>
+                                <div class="grid grid-cols-3 gap-1.5">
+                                    <button type="button" onclick="setGameMode('1line')" data-mode="1line" class="mode-btn py-2 px-2 rounded-xl text-xs font-bold border transition bg-slate-900/60 border-slate-700 text-slate-400">1 Line</button>
+                                    <button type="button" onclick="setGameMode('3line')" data-mode="3line" class="mode-btn py-2 px-2 rounded-xl text-xs font-bold border transition bg-slate-900/60 border-slate-700 text-slate-400">3 Lines</button>
+                                    <button type="button" onclick="setGameMode('5line')" data-mode="5line" class="mode-btn py-2 px-2 rounded-xl text-xs font-bold border transition bg-indigo-600/30 border-indigo-500 text-white">5 Lines</button>
+                                    <button type="button" onclick="setGameMode('10line')" data-mode="10line" class="mode-btn py-2 px-2 rounded-xl text-xs font-bold border transition bg-slate-900/60 border-slate-700 text-slate-400">10 Lines</button>
+                                    <button type="button" onclick="setGameMode('full')" data-mode="full" class="mode-btn col-span-2 py-2 px-2 rounded-xl text-xs font-bold border transition bg-slate-900/60 border-slate-700 text-slate-400">Full House (100)</button>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Caller / Turn Mode</label>
+                                <div class="grid grid-cols-3 gap-1.5">
+                                    <button type="button" onclick="setTurnMode('roundrobin')" data-turnmode="roundrobin" class="turnmode-btn py-2 px-2 rounded-xl text-[11px] font-bold border transition bg-indigo-600/30 border-indigo-500 text-white">Round-Robin</button>
+                                    <button type="button" onclick="setTurnMode('host')" data-turnmode="host" class="turnmode-btn py-2 px-2 rounded-xl text-[11px] font-bold border transition bg-slate-900/60 border-slate-700 text-slate-400">Host Picks</button>
+                                    <button type="button" onclick="setTurnMode('auto')" data-turnmode="auto" class="turnmode-btn py-2 px-2 rounded-xl text-[11px] font-bold border transition bg-slate-900/60 border-slate-700 text-slate-400">Auto Caller</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Guest View of Match Rules -->
+                        <div id="guestSettingsInfo" class="hidden space-y-2 text-xs">
+                            <div class="flex items-center justify-between py-1 border-b border-slate-800">
+                                <span class="text-slate-400">Win Condition:</span>
+                                <span id="guestModeLabel" class="font-bold text-indigo-300">5 Lines (Classic BINGO)</span>
+                            </div>
+                            <div class="flex items-center justify-between py-1">
+                                <span class="text-slate-400">Turn Mode:</span>
+                                <span id="guestTurnModeLabel" class="font-bold text-emerald-300">Round-Robin Turns</span>
+                            </div>
+                        </div>
+
+                        <!-- Start Match CTA -->
+                        <button id="startGameBtn" onclick="startGame()" disabled class="w-full py-3.5 px-5 rounded-2xl bg-slate-800 text-slate-500 font-display font-extrabold text-base sm:text-lg transition flex items-center justify-center gap-2 cursor-not-allowed">
+                            <i class="ph ph-hourglass-medium text-xl"></i>
+                            <span id="startGameBtnText">Need at least 2 players...</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Right Column: 10x10 Board Preview & Shuffle (7 cols) -->
+                <div class="lg:col-span-7 glass-panel rounded-3xl p-4 sm:p-6 shadow-xl">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                        <div>
+                            <h3 class="font-display font-bold text-lg text-white">Your 10×10 Bingo Card (1–100)</h3>
+                            <p class="text-xs text-slate-400">Every player gets a unique randomized 100-square grid</p>
+                        </div>
+                        <button onclick="shuffleMyBoard()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-indigo-300 flex items-center gap-1.5 transition active:scale-95">
+                            <i class="ph ph-shuffle text-base"></i>
+                            <span>Shuffle 1–100</span>
+                        </button>
+                    </div>
+
+                    <!-- 10x10 Preview Grid -->
+                    <div id="lobbyBoardGrid" class="grid grid-cols-10 gap-1 sm:gap-1.5 max-w-lg mx-auto">
+                        <!-- 100 Tiles injected by JS -->
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==========================================
+             VIEW 3: ACTIVE 10x10 MULTIPLAYER GAMEPLAY
+        =========================================== -->
+        <section id="viewGame" class="hidden w-full max-w-6xl mx-auto">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                
+                <!-- LEFT / TOP PANEL: Live Leaderboard & Call History (4 cols on desktop) -->
+                <div class="lg:col-span-4 space-y-3 order-2 lg:order-1">
+                    
+                    <!-- Live Standings / Leaderboard -->
+                    <div class="glass-panel rounded-3xl p-4 shadow-xl">
+                        <div class="flex items-center justify-between mb-2.5">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                                <i class="ph ph-trophy text-amber-400 text-base"></i>
+                                <span>Live Leaderboard</span>
+                            </h3>
+                            <span id="leaderboardGoalBadge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                                Goal: 5 Lines
+                            </span>
+                        </div>
+
+                        <div id="liveLeaderboardList" class="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                            <!-- Player rows injected by JS -->
+                        </div>
+
+                        <!-- Host Skip Turn Button (Visible to Host during Round-Robin if someone is AFK) -->
+                        <div id="hostSkipTurnBox" class="hidden mt-3 pt-2.5 border-t border-slate-700/60">
+                            <button onclick="hostSkipCurrentTurn()" class="w-full py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition">
+                                <i class="ph ph-skip-forward text-sm"></i>
+                                <span>Skip Current Player's Turn</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Recent Called Numbers Ticker & Master 1-100 Toggle -->
+                    <div class="glass-panel rounded-3xl p-4 shadow-xl space-y-3">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Recently Called</p>
+                                <p class="text-[11px] text-slate-500"><span id="calledCountText" class="text-indigo-300 font-bold">0</span> / 100 Numbers Drawn</p>
+                            </div>
+                            <button onclick="toggleMasterBoard()" id="toggleMasterBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-indigo-300 flex items-center gap-1 transition">
+                                <i class="ph ph-grid-four"></i>
+                                <span>1–100 Board</span>
+                            </button>
+                        </div>
+
+                        <!-- Last 8 Called Pills -->
+                        <div id="recentNumbersStrip" class="flex items-center gap-1.5 overflow-x-auto py-1">
+                            <span class="text-xs text-slate-500 italic">Waiting for first number...</span>
+                        </div>
+
+                        <!-- Collapsible 1–100 Master Call Board -->
+                        <div id="masterCallBoardContainer" class="hidden pt-2 border-t border-slate-700/60">
+                            <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">Master Call Board (1–100)</p>
+                            <div id="masterCallGrid" class="grid grid-cols-10 gap-1">
+                                <!-- 1-100 summary tiles injected by JS -->
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Quick Reactions & Mini Chat Bar -->
+                    <div class="glass-panel rounded-2xl p-2.5 space-y-2">
+                        <div class="flex items-center justify-between gap-1">
+                            <button onclick="sendReaction('🔥')" class="flex-1 h-9 rounded-xl hover:bg-slate-700/70 flex items-center justify-center text-lg transition active:scale-90">🔥</button>
+                            <button onclick="sendReaction('😱')" class="flex-1 h-9 rounded-xl hover:bg-slate-700/70 flex items-center justify-center text-lg transition active:scale-90">😱</button>
+                            <button onclick="sendReaction('😂')" class="flex-1 h-9 rounded-xl hover:bg-slate-700/70 flex items-center justify-center text-lg transition active:scale-90">😂</button>
+                            <button onclick="sendReaction('👏')" class="flex-1 h-9 rounded-xl hover:bg-slate-700/70 flex items-center justify-center text-lg transition active:scale-90">👏</button>
+                            <button onclick="sendReaction('👀')" class="flex-1 h-9 rounded-xl hover:bg-slate-700/70 flex items-center justify-center text-lg transition active:scale-90">👀</button>
+                            <button onclick="sendReaction('🎉')" class="flex-1 h-9 rounded-xl hover:bg-slate-700/70 flex items-center justify-center text-lg transition active:scale-90">🎉</button>
+                        </div>
+                        <div class="grid grid-cols-2 gap-1.5">
+                            <button onclick="sendReaction('1 line away!')" class="py-1.5 px-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-[11px] font-medium text-slate-300 truncate transition">1 line away!</button>
+                            <button onclick="sendReaction('Good luck all!')" class="py-1.5 px-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-[11px] font-medium text-slate-300 truncate transition">Good luck all!</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- RIGHT / MAIN PANEL: Turn Banner + 10x10 Interactive Grid (8 cols on desktop) -->
+                <div class="lg:col-span-8 space-y-3 order-1 lg:order-2">
+                    
+                    <!-- Top Status & Last Called Highlight Bar -->
+                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                        <!-- Turn Indicator Banner -->
+                        <div id="turnBanner" class="flex-1 rounded-2xl p-3 sm:p-3.5 text-center font-display font-bold text-sm sm:text-base transition-all duration-300 border flex items-center justify-center gap-2">
+                            Loading match...
+                        </div>
+
+                        <!-- Last Called Big Badge -->
+                        <div class="glass-panel rounded-2xl px-3.5 py-2 flex items-center justify-between sm:justify-center gap-3 shrink-0">
+                            <div class="text-left sm:text-right">
+                                <p class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Last Number</p>
+                                <p id="lastCalledByText" class="text-xs text-slate-300 truncate max-w-[110px]">None yet</p>
+                            </div>
+                            <div id="lastCalledNumberBox" class="w-11 h-11 rounded-xl bg-slate-900 border-2 border-slate-700 flex items-center justify-center font-display font-black text-xl text-slate-400">
+                                --
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Main 10x10 Player Bingo Board Card -->
+                    <div class="glass-panel rounded-3xl p-2.5 sm:p-5 shadow-2xl">
+                        <!-- Board Sub-header: Your Line Progress + Quick Find Number -->
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs font-bold text-slate-300">Your Lines:</span>
+                                <span id="myLinesBadge" class="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 font-display font-extrabold text-sm">
+                                    0 / 5
+                                </span>
+                            </div>
+
+                            <!-- Quick Find Number Helper (1-100) -->
+                            <div class="flex items-center gap-1.5">
+                                <div class="relative">
+                                    <i class="ph ph-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                                    <input type="number" id="findNumberInput" min="1" max="100" placeholder="Find 1–100" oninput="highlightSearchedNumber()"
+                                        class="w-28 pl-7 pr-2 py-1 rounded-lg bg-slate-900/90 border border-slate-700 focus:border-indigo-500 outline-none text-xs text-white placeholder-slate-500">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 10x10 Interactive Grid (100 Squares) -->
+                        <div id="gameBoardGrid" class="grid grid-cols-10 gap-1 sm:gap-1.5 max-w-xl mx-auto">
+                            <!-- 100 Tiles injected by JS -->
+                        </div>
+
+                        <!-- Legend Footer -->
+                        <div class="mt-3 pt-2.5 border-t border-slate-700/50 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 px-1">
+                            <div class="flex items-center gap-3">
+                                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-indigo-500 inline-block"></span> Marked</span>
+                                <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block"></span> Completed Line</span>
+                            </div>
+                            <span>22 Possible Lines (10 Rows, 10 Cols, 2 Diagonals)</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==========================================
+             VIEW 4: MULTIPLAYER WINNER PODIUM MODAL
+        =========================================== -->
+        <div id="gameOverModal" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+            <div class="glass-panel rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-2xl border border-indigo-500/30 animate-stamp">
+                <div id="resultIconBox" class="w-20 h-20 rounded-3xl mx-auto mb-4 flex items-center justify-center text-4xl shadow-lg">
+                    🏆
+                </div>
+                <h2 id="resultTitle" class="font-display font-black text-2xl sm:text-3xl text-white mb-1">BINGO!</h2>
+                <p id="resultSubtitle" class="text-slate-300 text-sm mb-5">Match finished!</p>
+
+                <!-- Final Standings List -->
+                <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3.5 mb-6 text-left">
+                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Final Standings</p>
+                    <div id="finalStandingsList" class="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                        <!-- Ranked players injected by JS -->
+                    </div>
+                </div>
+
+                <div class="space-y-2.5">
+                    <button id="rematchBtn" onclick="requestRematch()" class="w-full py-3.5 px-5 rounded-xl bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 hover:opacity-95 text-white font-bold text-base shadow-lg shadow-indigo-500/30 transition flex items-center justify-center gap-2">
+                        <i class="ph ph-arrows-clockwise text-xl"></i>
+                        <span id="rematchBtnText">Play Again (New 10×10 Boards)</span>
+                    </button>
+                    <button onclick="leaveRoom()" class="w-full py-3 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-sm transition">
+                        Back to Home
+                    </button>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="w-full text-center py-2.5 text-[11px] text-slate-500">
+        BINGO 100 • Multi-Player 10×10 Real-Time Party Arena
+    </footer>
+
+    <!-- ============================================================
+         MULTI-PLAYER ENGINE & 10x10 BINGO LOGIC
+         1. Firebase Firestore (Transactions + onSnapshot)
+         2. PeerJS Multi-Connection Star-Topology Hub (Host = Central Server)
+         3. BroadcastChannel + localStorage Fallback for Multi-Tab Testing
+    ============================================================= -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, updateDoc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+        // --- Environment & Firebase Setup ---
+        const appId = typeof window.__app_id !== 'undefined' ? window.__app_id : 'bingo-100-multiplayer';
+        let firebaseConfig = null;
+        try {
+            if (typeof window.__firebase_config !== 'undefined' && window.__firebase_config) {
+                firebaseConfig = typeof window.__firebase_config === 'string'
+                    ? JSON.parse(window.__firebase_config)
+                    : window.__firebase_config;
+            }
+        } catch (e) {}
+
+        let fbApp = null, fbAuth = null, fbDb = null, fbUser = null;
+        let firebaseAvailable = false;
+
+        // --- Player Avatar Palette ---
+        const AVATAR_COLORS = [
+            'from-indigo-500 to-blue-600',
+            'from-pink-500 to-rose-600',
+            'from-emerald-500 to-teal-600',
+            'from-amber-500 to-orange-600',
+            'from-purple-500 to-violet-600',
+            'from-cyan-500 to-sky-600',
+            'from-fuchsia-500 to-pink-600',
+            'from-lime-500 to-green-600',
+            'from-red-500 to-orange-600',
+            'from-teal-500 to-emerald-600',
+            'from-violet-500 to-indigo-600',
+            'from-rose-500 to-red-600'
+        ];
+
+        // --- Persistent Client ID (Allows seamless reconnection on refresh) ---
+        let myClientId = sessionStorage.getItem('bingo100_client_id');
+        if (!myClientId) {
+            myClientId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+                ? crypto.randomUUID()
+                : `p_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+            sessionStorage.setItem('bingo100_client_id', myClientId);
+        }
+
+        const state = {
+            roomCode: null,
+            role: null, // 'host' | 'guest'
+            transport: 'initializing',
+            myBoard: [], // 100 numbers (1..100)
+            soundEnabled: true,
+            lastCalledCount: 0,
+            lastReactionId: null,
+            myLinesCount: 0,
+            winningCells: new Set(),
+            gameState: null,
+            showMasterBoard: false,
+            highlightedSearchNum: null,
+            roundOffset: 0
+        };
+
+        // --- Multi-Peer Star-Topology & Transport Handles ---
+        let unsubFirestore = null;
+        let peerInstance = null;
+        let hostConnections = new Map(); // Host maps guestClientId -> DataConnection
+        let guestToHostConn = null;      // Guest holds single DataConnection to Host
+        let broadcastChannel = null;
+        let heartbeatTimer = null;
+        let autoCallerTimer = null;
+        let presenceTimer = null;
+
+        // --- Web Audio API Synthesizer ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playTone(freq, type = 'sine', duration = 0.14, delay = 0) {
+            if (!state.soundEnabled) return;
+            try {
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime + delay);
+                gain.gain.setValueAtTime(0.12, audioCtx.currentTime + delay);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + duration);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(audioCtx.currentTime + delay);
+                osc.stop(audioCtx.currentTime + delay + duration);
+            } catch (e) {}
+        }
+
+        const sounds = {
+            pop: () => playTone(520, 'sine', 0.09),
+            stamp: () => { playTone(410, 'triangle', 0.07); playTone(680, 'sine', 0.12, 0.04); },
+            lineComplete: () => {
+                playTone(523.25, 'triangle', 0.12, 0);
+                playTone(659.25, 'triangle', 0.12, 0.08);
+                playTone(783.99, 'triangle', 0.22, 0.16);
+            },
+            win: () => [523.25, 659.25, 783.99, 1046.50].forEach((f, i) => playTone(f, 'triangle', 0.25, i * 0.1)),
+            lose: () => [392.00, 349.23, 311.13, 261.63].forEach((f, i) => playTone(f, 'sawtooth', 0.22, i * 0.14)),
+            notify: () => playTone(880, 'sine', 0.1)
+        };
+
+        window.toggleSound = () => {
+            state.soundEnabled = !state.soundEnabled;
+            document.getElementById('soundIcon').className = state.soundEnabled
+                ? 'ph ph-speaker-high text-lg'
+                : 'ph ph-speaker-slash text-lg text-slate-500';
+            showToast(state.soundEnabled ? 'Sound effects ON' : 'Sound effects muted');
+        };
+
+        // --- Utility Helpers ---
+        function generateBoard100() {
+            const nums = Array.from({ length: 100 }, (_, i) => i + 1);
+            for (let i = nums.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [nums[i], nums[j]] = [nums[j], nums[i]];
+            }
+            return nums;
+        }
+
+        function generateRoomCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            for (let i = 0; i < 5; i++) code += chars.charAt(Math.floor(Math.random() * chars.length));
+            return code;
+        }
+
+        function getPlayerName() {
+            const val = document.getElementById('playerNameInput').value.trim();
+            return val || `Player_${Math.floor(100 + Math.random() * 900)}`;
+        }
+
+        function getGoalTarget(mode) {
+            switch (mode) {
+                case '1line': return 1;
+                case '3line': return 3;
+                case '5line': return 5;
+                case '10line': return 10;
+                case 'full': return 22; // All 10 rows + 10 cols + 2 diagonals (100 numbers)
+                default: return 5;
+            }
+        }
+
+        function getModeLabel(mode) {
+            switch (mode) {
+                case '1line': return '1 Line';
+                case '3line': return '3 Lines';
+                case '5line': return '5 Lines (Classic)';
+                case '10line': return '10 Lines (Mega)';
+                case 'full': return 'Full House (100)';
+                default: return '5 Lines';
+            }
+        }
+
+        function getTurnModeLabel(turnMode) {
+            switch (turnMode) {
+                case 'roundrobin': return 'Round-Robin Turns';
+                case 'host': return 'Host Picks Numbers';
+                case 'auto': return 'Auto Caller (Every 3.5s)';
+                default: return 'Round-Robin Turns';
+            }
+        }
+
+        function showToast(msg, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const colors = type === 'error'
+                ? 'bg-rose-600/95 border-rose-400 text-white'
+                : 'bg-slate-800/95 border-indigo-500/50 text-white';
+            toast.className = `px-4 py-2.5 rounded-xl border shadow-xl text-xs sm:text-sm font-medium backdrop-blur-md transition-all duration-300 ${colors}`;
+            toast.textContent = msg;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 2800);
+        }
+
+        function triggerFloatingReaction(content, senderName) {
+            const overlay = document.getElementById('reactionOverlay');
+            const el = document.createElement('div');
+            el.style.left = `${15 + Math.random() * 70}%`;
+            el.style.bottom = '16%';
+            el.className = 'absolute animate-reaction flex flex-col items-center';
+            el.innerHTML = `
+                <div class="px-3.5 py-2 rounded-2xl bg-slate-800/90 border border-indigo-400/40 shadow-xl text-2xl sm:text-3xl font-bold text-white">
+                    ${content}
+                </div>
+                <span class="text-[10px] font-bold bg-slate-900/85 text-indigo-300 px-2 py-0.5 rounded-full mt-1">${senderName}</span>
+            `;
+            overlay.appendChild(el);
+            setTimeout(() => el.remove(), 2400);
+        }
+
+        function updateConnectionDiagnostics(label, color = 'emerald', transportName = null) {
+            const dotColors = {
+                emerald: 'bg-emerald-400',
+                amber: 'bg-amber-400 animate-pulse',
+                rose: 'bg-rose-500 animate-pulse'
+            };
+            const dotClass = `w-2 h-2 rounded-full ${dotColors[color] || dotColors.emerald}`;
+
+            document.getElementById('authStatusDot').className = dotClass;
+            document.getElementById('authStatusText').textContent = label;
+
+            const pill = document.getElementById('syncStatusPill');
+            if (state.roomCode) {
+                pill.classList.remove('hidden');
+                pill.classList.add('flex');
+                document.getElementById('syncStatusDot').className = dotClass;
+                document.getElementById('syncStatusLabel').textContent = label;
+            } else {
+                pill.classList.add('hidden');
+                pill.classList.remove('flex');
+            }
+
+            if (transportName) {
+                document.getElementById('transportBadge').textContent = transportName;
+            }
+        }
+
+        // --- Navigation & Entry Tabs ---
+        window.switchEntryTab = (tab) => {
+            const isCreate = tab === 'create';
+            document.getElementById('panelCreate').classList.toggle('hidden', !isCreate);
+            document.getElementById('panelJoin').classList.toggle('hidden', isCreate);
+
+            document.getElementById('tabCreateBtn').className = isCreate
+                ? 'py-2.5 rounded-xl font-bold text-xs sm:text-sm transition bg-indigo-600 text-white shadow'
+                : 'py-2.5 rounded-xl font-bold text-xs sm:text-sm transition text-slate-400 hover:text-white';
+            document.getElementById('tabJoinBtn').className = !isCreate
+                ? 'py-2.5 rounded-xl font-bold text-xs sm:text-sm transition bg-emerald-600 text-white shadow'
+                : 'py-2.5 rounded-xl font-bold text-xs sm:text-sm transition text-slate-400 hover:text-white';
+        };
+
+        function switchView(viewId) {
+            ['viewHome', 'viewLobby', 'viewGame'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+            document.getElementById(viewId).classList.remove('hidden');
+
+            const inRoom = viewId !== 'viewHome';
+            document.getElementById('headerRoomBadge').classList.toggle('hidden', !inRoom);
+            document.getElementById('headerRoomBadge').classList.toggle('flex', inRoom);
+            document.getElementById('leaveRoomBtn').classList.toggle('hidden', !inRoom);
+        }
+
+        // --- Build & Copy Invite Link ---
+        function getShareUrl(roomCode) {
+            try {
+                const rawHref = window.location.href;
+                if (rawHref && rawHref.startsWith('http')) {
+                    const url = new URL(rawHref);
+                    url.searchParams.set('room', roomCode);
+                    return url.toString();
+                }
+            } catch (e) {}
+            return `${window.location.origin || ''}${window.location.pathname || ''}?room=${roomCode}`;
+        }
+
+        function updateUrlParam(roomCode) {
+            try {
+                const url = new URL(window.location.href);
+                if (roomCode) {
+                    url.searchParams.set('room', roomCode);
+                } else {
+                    url.searchParams.delete('room');
+                }
+                window.history.replaceState({}, '', url.toString());
+            } catch (e) {}
+        }
+
+        window.copyInviteLink = () => {
+            if (!state.roomCode) return;
+            const shareUrl = getShareUrl(state.roomCode);
+
+            const tempInput = document.createElement('input');
+            tempInput.value = shareUrl;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempInput);
+
+            sounds.pop();
+            showToast(`Invite link copied! (Room: ${state.roomCode})`);
+        };
+
+        // --- Detect ?room=CODE on page load ---
+        (function detectInviteParam() {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const code = params.get('room');
+                if (code && code.trim().length > 0) {
+                    const cleanCode = code.trim().toUpperCase().slice(0, 5);
+                    switchEntryTab('join');
+                    document.getElementById('joinCodeInput').value = cleanCode;
+                    document.getElementById('invitedNoticeBox').classList.remove('hidden');
+                }
+            } catch (e) {}
+        })();
+
+        // ============================================================
+        // 1. INITIALIZE BACKENDS (Firebase Primary + PeerJS Mesh Hub)
+        // ============================================================
+        async function initMultiplayerBackends() {
+            if (firebaseConfig) {
+                try {
+                    fbApp = initializeApp(firebaseConfig);
+                    fbAuth = getAuth(fbApp);
+                    fbDb = getFirestore(fbApp);
+
+                    if (typeof window.__initial_auth_token !== 'undefined' && window.__initial_auth_token) {
+                        await signInWithCustomToken(fbAuth, window.__initial_auth_token);
+                    } else {
+                        await signInAnonymously(fbAuth);
+                    }
+
+                    fbUser = fbAuth.currentUser;
+                    if (fbUser) {
+                        firebaseAvailable = true;
+                        state.transport = 'firebase';
+                        updateConnectionDiagnostics('Cloud Multi-Player Sync Ready', 'emerald', 'Cloud Sync');
+                        return;
+                    }
+                } catch (err) {
+                    console.warn("Firebase unavailable, using Multi-Peer Star Mesh:", err);
+                }
+            }
+
+            firebaseAvailable = false;
+            state.transport = 'peerjs';
+            updateConnectionDiagnostics('Multi-Peer Live Mesh Ready', 'emerald', 'P2P Star Mesh');
+        }
+        initMultiplayerBackends();
+
+        // ============================================================
+        // 2. MULTI-PLAYER ROOM STATE STRUCTURE (Players Map / Array)
+        // ============================================================
+        function getFirestoreRoomRef(roomCode) {
+            return doc(fbDb, 'artifacts', appId, 'public', 'data', 'bingo100_rooms', roomCode);
+        }
+
+        function createInitialRoomState(roomCode, hostName, hostBoard) {
+            return {
+                roomCode,
+                hostId: myClientId,
+                mode: '5line',         // '1line' | '3line' | '5line' | '10line' | 'full'
+                turnMode: 'roundrobin', // 'roundrobin' | 'host' | 'auto'
+                status: 'lobby',        // 'lobby' | 'playing' | 'finished'
+                players: {
+                    [myClientId]: {
+                        id: myClientId,
+                        name: hostName,
+                        board: hostBoard,
+                        colorIdx: 0,
+                        lines: 0,
+                        rematch: false,
+                        joinedAt: Date.now(),
+                        lastSeen: Date.now(),
+                        online: true
+                    }
+                },
+                playerOrder: [myClientId],
+                currentTurnPlayerId: myClientId,
+                calledNumbers: [],
+                winnerIds: [],
+                lastEvent: null,
+                updatedAt: Date.now()
+            };
+        }
+
+        // --- Local BroadcastChannel & Storage Sync for Multi-Tab ---
+        function emitLocalChannelMessage(type, payload) {
+            const msg = { senderId: myClientId, roomCode: state.roomCode, type, payload, ts: Date.now() };
+            if (broadcastChannel) {
+                try { broadcastChannel.postMessage(msg); } catch (e) {}
+            }
+            try {
+                localStorage.setItem(`bingo100_sync_${state.roomCode}`, JSON.stringify(msg));
+            } catch (e) {}
+        }
+
+        function setupLocalChannel(roomCode) {
+            if (broadcastChannel) broadcastChannel.close();
+            if (typeof BroadcastChannel !== 'undefined') {
+                broadcastChannel = new BroadcastChannel(`bingo100_room_${roomCode}`);
+                broadcastChannel.onmessage = (ev) => handleIncomingSyncMessage(ev.data);
+            }
+        }
+
+        window.addEventListener('storage', (ev) => {
+            if (!state.roomCode || ev.key !== `bingo100_sync_${state.roomCode}` || !ev.newValue) return;
+            try {
+                const msg = JSON.parse(ev.newValue);
+                if (msg.senderId !== myClientId) handleIncomingSyncMessage(msg);
+            } catch (e) {}
+        });
+
+        // --- Host broadcasts authoritative state to ALL connected peers ---
+        function broadcastAuthoritativeState() {
+            if (!state.gameState) return;
+            applyRemoteGameState(state.gameState);
+
+            const msg = {
+                senderId: myClientId,
+                roomCode: state.roomCode,
+                type: 'STATE_SYNC',
+                payload: state.gameState,
+                ts: Date.now()
+            };
+
+            hostConnections.forEach((conn) => {
+                if (conn && conn.open) {
+                    try { conn.send(msg); } catch (e) {}
+                }
+            });
+
+            emitLocalChannelMessage('STATE_SYNC', state.gameState);
+        }
+
+        function sendToHost(type, payload) {
+            const msg = { senderId: myClientId, roomCode: state.roomCode, type, payload, ts: Date.now() };
+            if (guestToHostConn && guestToHostConn.open) {
+                try { guestToHostConn.send(msg); } catch (e) {}
+            }
+            emitLocalChannelMessage(type, payload);
+        }
+
+        // --- Handle Incoming Messages on Host Hub or Guest Client ---
+        function handleIncomingSyncMessage(msg, sourceConn = null) {
+            if (!msg || msg.roomCode !== state.roomCode || msg.senderId === myClientId) return;
+
+            if (state.role === 'host' && state.gameState) {
+                const senderId = msg.senderId;
+                if (sourceConn && senderId) {
+                    hostConnections.set(senderId, sourceConn);
+                }
+
+                if (state.gameState.players[senderId]) {
+                    state.gameState.players[senderId].lastSeen = Date.now();
+                    state.gameState.players[senderId].online = true;
+                }
+
+                if (msg.type === 'PING') {
+                    // Heartbeat updated above
+                    return;
+                } else if (msg.type === 'PLAYER_JOIN') {
+                    const p = msg.payload;
+                    const existing = state.gameState.players[p.id];
+                    if (existing) {
+                        // Seamless reconnect
+                        existing.name = p.name;
+                        existing.online = true;
+                        existing.lastSeen = Date.now();
+                    } else {
+                        if (state.gameState.status !== 'lobby') {
+                            if (sourceConn && sourceConn.open) {
+                                sourceConn.send({ roomCode: state.roomCode, type: 'ERROR', payload: 'Match already in progress!' });
+                            }
+                            return;
+                        }
+                        if (state.gameState.playerOrder.length >= 12) {
+                            if (sourceConn && sourceConn.open) {
+                                sourceConn.send({ roomCode: state.roomCode, type: 'ERROR', payload: 'Room is full (12/12 players).' });
+                            }
+                            return;
+                        }
+                        const colorIdx = state.gameState.playerOrder.length % AVATAR_COLORS.length;
+                        state.gameState.players[p.id] = {
+                            id: p.id,
+                            name: p.name,
+                            board: p.board,
+                            colorIdx,
+                            lines: 0,
+                            rematch: false,
+                            joinedAt: Date.now(),
+                            lastSeen: Date.now(),
+                            online: true
+                        };
+                        state.gameState.playerOrder.push(p.id);
+                    }
+                    state.gameState.updatedAt = Date.now();
+                    broadcastAuthoritativeState();
+                } else if (msg.type === 'PLAYER_SHUFFLE') {
+                    if (state.gameState.status === 'lobby' && state.gameState.players[senderId]) {
+                        state.gameState.players[senderId].board = msg.payload.board;
+                        broadcastAuthoritativeState();
+                    }
+                } else if (msg.type === 'CALL_NUMBER') {
+                    applyNumberCallAuthoritative(senderId, msg.payload.number);
+                } else if (msg.type === 'REACTION') {
+                    state.gameState.lastEvent = msg.payload;
+                    broadcastAuthoritativeState();
+                } else if (msg.type === 'REMATCH_REQUEST') {
+                    if (state.gameState.players[senderId]) {
+                        state.gameState.players[senderId].rematch = true;
+                        state.gameState.players[senderId].board = msg.payload.board;
+                        checkAndTriggerRematchAuthoritative();
+                    }
+                } else if (msg.type === 'PLAYER_LEAVE') {
+                    removePlayerFromHostState(senderId);
+                }
+            } else if (state.role === 'guest') {
+                if (msg.type === 'STATE_SYNC' && msg.payload) {
+                    applyRemoteGameState(msg.payload);
+                } else if (msg.type === 'ERROR') {
+                    showToast(msg.payload, 'error');
+                    leaveRoom();
+                }
+            }
+        }
+
+        function removePlayerFromHostState(playerId) {
+            const gs = state.gameState;
+            if (!gs || !gs.players[playerId]) return;
+            delete gs.players[playerId];
+            gs.playerOrder = gs.playerOrder.filter(id => id !== playerId);
+            hostConnections.delete(playerId);
+
+            if (gs.currentTurnPlayerId === playerId && gs.playerOrder.length > 0) {
+                gs.currentTurnPlayerId = gs.playerOrder[0];
+            }
+            broadcastAuthoritativeState();
+        }
+
+        // --- Heartbeat, Presence & Auto-Caller Loops ---
+        function startBackgroundLoops() {
+            stopBackgroundLoops();
+
+            // 1. Heartbeat Ping every 3 seconds
+            heartbeatTimer = setInterval(() => {
+                if (!state.roomCode) return;
+
+                if (firebaseAvailable && state.gameState?.players?.[myClientId]) {
+                    updateDoc(getFirestoreRoomRef(state.roomCode), {
+                        [`players.${myClientId}.lastSeen`]: Date.now(),
+                        [`players.${myClientId}.online`]: true
+                    }).catch(() => {});
+                } else if (state.role === 'guest') {
+                    sendToHost('PING', {});
+                } else if (state.role === 'host' && state.gameState) {
+                    if (state.gameState.players[myClientId]) {
+                        state.gameState.players[myClientId].lastSeen = Date.now();
+                        state.gameState.players[myClientId].online = true;
+                    }
+                }
+            }, 3000);
+
+            // 2. Host Presence Check (marks AFK/disconnected players after 10s & advances turn if needed)
+            presenceTimer = setInterval(() => {
+                if (state.role !== 'host' || !state.gameState) return;
+                const now = Date.now();
+                let changed = false;
+
+                for (const pid of state.gameState.playerOrder) {
+                    if (pid === myClientId) continue;
+                    const p = state.gameState.players[pid];
+                    if (!p) continue;
+                    const shouldBeOnline = (now - (p.lastSeen || 0)) < 10500;
+                    if (p.online !== shouldBeOnline) {
+                        p.online = shouldBeOnline;
+                        changed = true;
+                    }
+                }
+
+                // If active turn player went offline during round-robin, auto-advance to next online player
+                if (state.gameState.status === 'playing' && state.gameState.turnMode === 'roundrobin') {
+                    const curP = state.gameState.players[state.gameState.currentTurnPlayerId];
+                    if (curP && !curP.online) {
+                        const nextId = getNextOnlinePlayerId(state.gameState, state.gameState.currentTurnPlayerId);
+                        if (nextId && nextId !== state.gameState.currentTurnPlayerId) {
+                            state.gameState.currentTurnPlayerId = nextId;
+                            changed = true;
+                        }
+                    }
+                }
+
+                if (changed && !firebaseAvailable) {
+                    broadcastAuthoritativeState();
+                }
+            }, 3500);
+
+            // 3. Auto-Caller Loop (When Host selects "Auto Caller" mode)
+            autoCallerTimer = setInterval(() => {
+                if (state.role !== 'host' || !state.gameState) return;
+                if (state.gameState.status !== 'playing' || state.gameState.turnMode !== 'auto') return;
+
+                const calledSet = new Set(state.gameState.calledNumbers || []);
+                const remaining = [];
+                for (let n = 1; n <= 100; n++) {
+                    if (!calledSet.has(n)) remaining.push(n);
+                }
+                if (remaining.length > 0) {
+                    const randomNum = remaining[Math.floor(Math.random() * remaining.length)];
+                    window.selectNumber(randomNum, true);
+                }
+            }, 3500);
+        }
+
+        function stopBackgroundLoops() {
+            if (heartbeatTimer) clearInterval(heartbeatTimer);
+            if (presenceTimer) clearInterval(presenceTimer);
+            if (autoCallerTimer) clearInterval(autoCallerTimer);
+            heartbeatTimer = null;
+            presenceTimer = null;
+            autoCallerTimer = null;
+        }
+
+        function getNextOnlinePlayerId(gs, currentId) {
+            const order = gs.playerOrder || [];
+            if (order.length === 0) return currentId;
+            const startIdx = Math.max(0, order.indexOf(currentId));
+            for (let step = 1; step <= order.length; step++) {
+                const candidateId = order[(startIdx + step) % order.length];
+                const candidate = gs.players[candidateId];
+                if (candidate && candidate.online !== false) {
+                    return candidateId;
+                }
+            }
+            return order[(startIdx + 1) % order.length];
+        }
+
+        // ============================================================
+        // 3. CREATE MULTIPLAYER ROOM (Host)
+        // ============================================================
+        window.createNewRoom = async () => {
+            const btn = document.getElementById('createRoomBtn');
+            btn.disabled = true;
+
+            const roomCode = generateRoomCode();
+            const hostName = getPlayerName();
+            state.myBoard = generateBoard100();
+            state.roomCode = roomCode;
+            state.role = 'host';
+            state.lastCalledCount = 0;
+            state.gameState = createInitialRoomState(roomCode, hostName, state.myBoard);
+
+            setupLocalChannel(roomCode);
+            updateUrlParam(roomCode);
+            document.getElementById('headerRoomCode').textContent = roomCode;
+            document.getElementById('shareableUrlDisplay').value = getShareUrl(roomCode);
+
+            if (firebaseAvailable) {
+                try {
+                    await setDoc(getFirestoreRoomRef(roomCode), state.gameState);
+                    subscribeFirestoreRoom(roomCode);
+                    updateConnectionDiagnostics('Host Hub Connected (Cloud)', 'emerald', 'Cloud Sync');
+                    startBackgroundLoops();
+                    applyRemoteGameState(state.gameState);
+                    sounds.pop();
+                    return;
+                } catch (err) {
+                    console.warn("Firestore create fallback to PeerJS Star Mesh:", err);
+                    firebaseAvailable = false;
+                }
+            }
+
+            initPeerStarHub(roomCode);
+            startBackgroundLoops();
+            applyRemoteGameState(state.gameState);
+            sounds.pop();
+        };
+
+        function initPeerStarHub(roomCode) {
+            if (peerInstance) { try { peerInstance.destroy(); } catch (e) {} }
+            hostConnections.clear();
+            const peerId = `bingo100-room-${roomCode}`;
+            updateConnectionDiagnostics('Starting Multi-Peer Hub...', 'amber', 'P2P Star Mesh');
+
+            peerInstance = new Peer(peerId, { debug: 0 });
+
+            peerInstance.on('open', () => {
+                updateConnectionDiagnostics('Host Hub Live • Share Link!', 'emerald', 'P2P Star Mesh');
+            });
+
+            // Accept unlimited simultaneous guest connections (up to 12 players)
+            peerInstance.on('connection', (conn) => {
+                conn.on('open', () => {
+                    // Send immediate state snapshot so guest enters lobby right away
+                    conn.send({
+                        senderId: myClientId,
+                        roomCode: state.roomCode,
+                        type: 'STATE_SYNC',
+                        payload: state.gameState,
+                        ts: Date.now()
+                    });
+                });
+
+                conn.on('data', (data) => handleIncomingSyncMessage(data, conn));
+
+                conn.on('close', () => {
+                    for (const [pid, c] of hostConnections.entries()) {
+                        if (c === conn) {
+                            hostConnections.delete(pid);
+                            if (state.gameState?.players?.[pid]) {
+                                state.gameState.players[pid].online = false;
+                                broadcastAuthoritativeState();
+                            }
+                        }
+                    }
+                });
+            });
+
+            peerInstance.on('error', (err) => {
+                console.warn("PeerJS Hub notice:", err.type);
+            });
+        }
+
+        // ============================================================
+        // 4. JOIN MULTIPLAYER ROOM (Guest)
+        // ============================================================
+        window.joinRoomByCode = async () => {
+            const rawCode = document.getElementById('joinCodeInput').value.trim().toUpperCase();
+            if (rawCode.length < 4) {
+                return showToast("Please enter the 5-character room code.", "error");
+            }
+
+            const btn = document.getElementById('joinRoomBtn');
+            btn.disabled = true;
+
+            const guestName = getPlayerName();
+            state.roomCode = rawCode;
+            state.role = 'guest';
+            state.myBoard = generateBoard100();
+            state.lastCalledCount = 0;
+
+            setupLocalChannel(rawCode);
+            updateUrlParam(rawCode);
+            document.getElementById('headerRoomCode').textContent = rawCode;
+            document.getElementById('shareableUrlDisplay').value = getShareUrl(rawCode);
+
+            if (firebaseAvailable) {
+                try {
+                    const ref = getFirestoreRoomRef(rawCode);
+                    const snap = await getDoc(ref);
+                    if (snap.exists()) {
+                        await runTransaction(fbDb, async (tx) => {
+                            const docSnap = await tx.get(ref);
+                            if (!docSnap.exists()) throw new Error("Room not found.");
+                            const data = docSnap.data();
+
+                            if (data.hostId === myClientId) {
+                                state.role = 'host';
+                                return;
+                            }
+                            if (data.players && data.players[myClientId]) {
+                                // Reconnecting player
+                                tx.update(ref, {
+                                    [`players.${myClientId}.name`]: guestName,
+                                    [`players.${myClientId}.online`]: true,
+                                    [`players.${myClientId}.lastSeen`]: Date.now()
+                                });
+                                return;
+                            }
+                            if (data.status !== 'lobby') {
+                                throw new Error("Match has already started!");
+                            }
+                            if ((data.playerOrder || []).length >= 12) {
+                                throw new Error("Room is full (12/12 players).");
+                            }
+
+                            const colorIdx = (data.playerOrder || []).length % AVATAR_COLORS.length;
+                            tx.update(ref, {
+                                [`players.${myClientId}`]: {
+                                    id: myClientId,
+                                    name: guestName,
+                                    board: state.myBoard,
+                                    colorIdx,
+                                    lines: 0,
+                                    rematch: false,
+                                    joinedAt: Date.now(),
+                                    lastSeen: Date.now(),
+                                    online: true
+                                },
+                                playerOrder: [...(data.playerOrder || []), myClientId],
+                                updatedAt: Date.now()
+                            });
+                        });
+
+                        subscribeFirestoreRoom(rawCode);
+                        updateConnectionDiagnostics('Connected to Party Room', 'emerald', 'Cloud Sync');
+                        startBackgroundLoops();
+                        sounds.pop();
+                        btn.disabled = false;
+                        return;
+                    }
+                } catch (err) {
+                    if (err.message && (err.message.includes("full") || err.message.includes("started"))) {
+                        btn.disabled = false;
+                        return showToast(err.message, "error");
+                    }
+                    console.warn("Firestore join fallback to PeerJS Star Mesh:", err);
+                }
+            }
+
+            initPeerGuestClient(rawCode, guestName, btn);
+        };
+
+        function initPeerGuestClient(roomCode, guestName, btn) {
+            if (peerInstance) { try { peerInstance.destroy(); } catch (e) {} }
+            updateConnectionDiagnostics('Connecting to Host Hub...', 'amber', 'P2P Star Mesh');
+
+            let joined = false;
+
+            // Same-browser multi-tab fallback announce
+            emitLocalChannelMessage('PLAYER_JOIN', {
+                id: myClientId,
+                name: guestName,
+                board: state.myBoard
+            });
+
+            peerInstance = new Peer({ debug: 0 });
+
+            peerInstance.on('open', () => {
+                const hostPeerId = `bingo100-room-${roomCode}`;
+                const conn = peerInstance.connect(hostPeerId, { reliable: true });
+                guestToHostConn = conn;
+
+                const timeout = setTimeout(() => {
+                    if (!joined && !state.gameState) {
+                        btn.disabled = false;
+                        updateConnectionDiagnostics('Host unreachable', 'rose', 'P2P Star Mesh');
+                        showToast("Could not connect to room. Check code or ask Host to keep tab open.", "error");
+                    }
+                }, 7500);
+
+                conn.on('open', () => {
+                    clearTimeout(timeout);
+                    joined = true;
+                    btn.disabled = false;
+                    updateConnectionDiagnostics('Connected to Host Hub', 'emerald', 'P2P Star Mesh');
+                    startBackgroundLoops();
+                    sounds.pop();
+
+                    conn.send({
+                        senderId: myClientId,
+                        roomCode: state.roomCode,
+                        type: 'PLAYER_JOIN',
+                        payload: {
+                            id: myClientId,
+                            name: guestName,
+                            board: state.myBoard
+                        },
+                        ts: Date.now()
+                    });
+                });
+
+                conn.on('data', (data) => {
+                    joined = true;
+                    btn.disabled = false;
+                    handleIncomingSyncMessage(data);
+                });
+
+                conn.on('close', () => {
+                    updateConnectionDiagnostics('Disconnected from Host', 'rose');
+                    showToast("Lost connection to room host.", "error");
+                });
+            });
+
+            peerInstance.on('error', () => {
+                if (!joined && !state.gameState) {
+                    btn.disabled = false;
+                    showToast("Room not found. Verify the 5-character code.", "error");
+                }
+            });
+        }
+
+        function subscribeFirestoreRoom(roomCode) {
+            if (unsubFirestore) unsubFirestore();
+            unsubFirestore = onSnapshot(getFirestoreRoomRef(roomCode), (snap) => {
+                if (!snap.exists()) {
+                    showToast("Room closed by host.", "error");
+                    leaveRoom();
+                    return;
+                }
+                applyRemoteGameState(snap.data());
+            });
+        }
+
+        // ============================================================
+        // 5. AUTHORITATIVE MULTIPLAYER GAME ACTIONS
+        // ============================================================
+        window.shuffleMyBoard = async () => {
+            if (!state.gameState || state.gameState.status !== 'lobby') return;
+            state.myBoard = generateBoard100();
+            sounds.pop();
+            renderLobbyBoard();
+
+            if (firebaseAvailable) {
+                await updateDoc(getFirestoreRoomRef(state.roomCode), {
+                    [`players.${myClientId}.board`]: state.myBoard
+                }).catch(() => {});
+            } else if (state.role === 'host') {
+                if (state.gameState.players[myClientId]) {
+                    state.gameState.players[myClientId].board = state.myBoard;
+                    broadcastAuthoritativeState();
+                }
+            } else {
+                sendToHost('PLAYER_SHUFFLE', { board: state.myBoard });
+            }
+        };
+
+        window.setGameMode = async (mode) => {
+            if (state.role !== 'host' || !state.gameState) return;
+            sounds.pop();
+            if (firebaseAvailable) {
+                await updateDoc(getFirestoreRoomRef(state.roomCode), { mode }).catch(() => {});
+            } else {
+                state.gameState.mode = mode;
+                broadcastAuthoritativeState();
+            }
+        };
+
+        window.setTurnMode = async (turnMode) => {
+            if (state.role !== 'host' || !state.gameState) return;
+            sounds.pop();
+            if (firebaseAvailable) {
+                await updateDoc(getFirestoreRoomRef(state.roomCode), { turnMode }).catch(() => {});
+            } else {
+                state.gameState.turnMode = turnMode;
+                broadcastAuthoritativeState();
+            }
+        };
+
+        window.startGame = async () => {
+            const gs = state.gameState;
+            if (state.role !== 'host' || !gs || gs.playerOrder.length < 2) return;
+            sounds.pop();
+
+            const firstPlayerId = gs.playerOrder[0];
+
+            if (firebaseAvailable) {
+                const updates = {
+                    status: 'playing',
+                    currentTurnPlayerId: firstPlayerId,
+                    calledNumbers: [],
+                    winnerIds: [],
+                    lastEvent: null,
+                    updatedAt: Date.now()
+                };
+                gs.playerOrder.forEach(pid => {
+                    updates[`players.${pid}.lines`] = 0;
+                    updates[`players.${pid}.rematch`] = false;
+                });
+                await updateDoc(getFirestoreRoomRef(state.roomCode), updates).catch(() => {});
+            } else {
+                gs.status = 'playing';
+                gs.currentTurnPlayerId = firstPlayerId;
+                gs.calledNumbers = [];
+                gs.winnerIds = [];
+                gs.lastEvent = null;
+                gs.playerOrder.forEach(pid => {
+                    if (gs.players[pid]) {
+                        gs.players[pid].lines = 0;
+                        gs.players[pid].rematch = false;
+                    }
+                });
+                broadcastAuthoritativeState();
+            }
+        };
+
+        window.hostSkipCurrentTurn = async () => {
+            const gs = state.gameState;
+            if (state.role !== 'host' || !gs || gs.status !== 'playing') return;
+            const nextId = getNextOnlinePlayerId(gs, gs.currentTurnPlayerId);
+            sounds.pop();
+
+            if (firebaseAvailable) {
+                await updateDoc(getFirestoreRoomRef(state.roomCode), {
+                    currentTurnPlayerId: nextId,
+                    updatedAt: Date.now()
+                }).catch(() => {});
+            } else {
+                gs.currentTurnPlayerId = nextId;
+                broadcastAuthoritativeState();
+            }
+        };
+
+        // --- Select / Call Number (1 to 100) ---
+        window.selectNumber = async (num, isAutoCall = false) => {
+            const gs = state.gameState;
+            if (!gs || gs.status !== 'playing') return;
+            if (gs.calledNumbers.includes(num)) return;
+
+            // Validate permission
+            if (!isAutoCall) {
+                if (gs.turnMode === 'auto') return;
+                if (gs.turnMode === 'host' && state.role !== 'host') return;
+                if (gs.turnMode === 'roundrobin' && gs.currentTurnPlayerId !== myClientId) return;
+            }
+
+            if (firebaseAvailable) {
+                try {
+                    const ref = getFirestoreRoomRef(state.roomCode);
+                    await runTransaction(fbDb, async (tx) => {
+                        const snap = await tx.get(ref);
+                        if (!snap.exists()) return;
+                        const data = snap.data();
+                        if (data.status !== 'playing' || data.calledNumbers.includes(num)) return;
+
+                        if (!isAutoCall) {
+                            if (data.turnMode === 'host' && myClientId !== data.hostId) return;
+                            if (data.turnMode === 'roundrobin' && data.currentTurnPlayerId !== myClientId) return;
+                        }
+
+                        const nextCalled = [...data.calledNumbers, num];
+                        const calledSet = new Set(nextCalled);
+                        const targetLines = getGoalTarget(data.mode);
+                        const updates = {
+                            calledNumbers: nextCalled,
+                            updatedAt: Date.now()
+                        };
+
+                        const winners = [];
+                        for (const pid of data.playerOrder) {
+                            const p = data.players[pid];
+                            if (!p) continue;
+                            const evalRes = evaluateBoard100(p.board, calledSet);
+                            updates[`players.${pid}.lines`] = evalRes.completedLines;
+                            if (evalRes.completedLines >= targetLines) {
+                                winners.push(pid);
+                            }
+                        }
+
+                        if (winners.length > 0 || nextCalled.length >= 100) {
+                            updates.status = 'finished';
+                            updates.winnerIds = winners.length > 0 ? winners : [myClientId];
+                        } else {
+                            updates.currentTurnPlayerId = data.turnMode === 'host'
+                                ? data.hostId
+                                : getNextOnlinePlayerId(data, data.currentTurnPlayerId);
+                        }
+
+                        const callerName = isAutoCall
+                            ? 'Auto Caller'
+                            : (data.players[myClientId]?.name || 'Player');
+
+                        updates.lastEvent = {
+                            id: `${Date.now()}_${num}`,
+                            type: 'CALL',
+                            number: num,
+                            byId: isAutoCall ? 'auto' : myClientId,
+                            byName: callerName
+                        };
+
+                        tx.update(ref, updates);
+                    });
+                } catch (err) {
+                    console.error("Transaction error:", err);
+                }
+            } else if (state.role === 'host') {
+                applyNumberCallAuthoritative(isAutoCall ? 'auto' : myClientId, num);
+            } else {
+                sendToHost('CALL_NUMBER', { number: num });
+            }
+        };
+
+        function applyNumberCallAuthoritative(callerId, num) {
+            const gs = state.gameState;
+            if (!gs || gs.status !== 'playing' || gs.calledNumbers.includes(num)) return;
+
+            if (callerId !== 'auto') {
+                if (gs.turnMode === 'auto') return;
+                if (gs.turnMode === 'host' && callerId !== gs.hostId) return;
+                if (gs.turnMode === 'roundrobin' && gs.currentTurnPlayerId !== callerId) return;
+            }
+
+            gs.calledNumbers = [...gs.calledNumbers, num];
+            const calledSet = new Set(gs.calledNumbers);
+            const targetLines = getGoalTarget(gs.mode);
+
+            const winners = [];
+            for (const pid of gs.playerOrder) {
+                const p = gs.players[pid];
+                if (!p) continue;
+                const evalRes = evaluateBoard100(p.board, calledSet);
+                p.lines = evalRes.completedLines;
+                if (evalRes.completedLines >= targetLines) {
+                    winners.push(pid);
+                }
+            }
+
+            if (winners.length > 0 || gs.calledNumbers.length >= 100) {
+                gs.status = 'finished';
+                gs.winnerIds = winners.length > 0 ? winners : [callerId];
+            } else {
+                gs.currentTurnPlayerId = gs.turnMode === 'host'
+                    ? gs.hostId
+                    : getNextOnlinePlayerId(gs, gs.currentTurnPlayerId);
+            }
+
+            const callerName = callerId === 'auto'
+                ? 'Auto Caller'
+                : (gs.players[callerId]?.name || 'Player');
+
+            gs.lastEvent = {
+                id: `${Date.now()}_${num}`,
+                type: 'CALL',
+                number: num,
+                byId: callerId,
+                byName: callerName
+            };
+            gs.updatedAt = Date.now();
+            broadcastAuthoritativeState();
+        }
+
+        // --- Reactions & Quick Chat ---
+        window.sendReaction = async (text) => {
+            if (!state.gameState) return;
+            const myName = state.gameState.players[myClientId]?.name || 'Player';
+            const eventPayload = {
+                id: `${Date.now()}_${Math.random()}`,
+                type: 'REACTION',
+                senderId: myClientId,
+                senderName: myName,
+                text
+            };
+
+            if (firebaseAvailable) {
+                await updateDoc(getFirestoreRoomRef(state.roomCode), { lastEvent: eventPayload }).catch(() => {});
+            } else if (state.role === 'host') {
+                state.gameState.lastEvent = eventPayload;
+                broadcastAuthoritativeState();
+            } else {
+                sendToHost('REACTION', eventPayload);
+            }
+        };
+
+        // --- Rematch Flow (Generates fresh 10x10 boards for everyone) ---
+        window.requestRematch = async () => {
+            const gs = state.gameState;
+            if (!gs) return;
+            sounds.pop();
+
+            const newBoard = generateBoard100();
+            state.myBoard = newBoard;
+            state.lastCalledCount = 0;
+            state.myLinesCount = 0;
+            state.winningCells.clear();
+
+            if (firebaseAvailable) {
+                const ref = getFirestoreRoomRef(state.roomCode);
+                await runTransaction(fbDb, async (tx) => {
+                    const snap = await tx.get(ref);
+                    if (!snap.exists()) return;
+                    const data = snap.data();
+
+                    // Host immediately starts fresh match when clicking Play Again, or guests mark ready
+                    if (myClientId === data.hostId) {
+                        state.roundOffset = (state.roundOffset + 1) % data.playerOrder.length;
+                        const nextStarter = data.playerOrder[state.roundOffset];
+                        const updates = {
+                            status: 'playing',
+                            currentTurnPlayerId: nextStarter,
+                            calledNumbers: [],
+                            winnerIds: [],
+                            lastEvent: null,
+                            [`players.${myClientId}.board`]: newBoard,
+                            updatedAt: Date.now()
+                        };
+                        data.playerOrder.forEach(pid => {
+                            updates[`players.${pid}.lines`] = 0;
+                            updates[`players.${pid}.rematch`] = false;
+                        });
+                        tx.update(ref, updates);
+                    } else {
+                        tx.update(ref, {
+                            [`players.${myClientId}.board`]: newBoard,
+                            [`players.${myClientId}.rematch`]: true,
+                            updatedAt: Date.now()
+                        });
+                    }
+                }).catch(() => {});
+            } else if (state.role === 'host') {
+                gs.players[myClientId].board = newBoard;
+                gs.players[myClientId].rematch = true;
+                checkAndTriggerRematchAuthoritative(true);
+            } else {
+                sendToHost('REMATCH_REQUEST', { board: newBoard });
+            }
+        };
+
+        function checkAndTriggerRematchAuthoritative(forceHostRestart = false) {
+            const gs = state.gameState;
+            if (!gs) return;
+            const allReady = gs.playerOrder.every(pid => gs.players[pid]?.rematch || !gs.players[pid]?.online);
+
+            if (forceHostRestart || allReady) {
+                state.roundOffset = (state.roundOffset + 1) % gs.playerOrder.length;
+                const nextStarter = gs.playerOrder[state.roundOffset];
+                gs.status = 'playing';
+                gs.currentTurnPlayerId = nextStarter;
+                gs.calledNumbers = [];
+                gs.winnerIds = [];
+                gs.lastEvent = null;
+                gs.playerOrder.forEach(pid => {
+                    if (gs.players[pid]) {
+                        gs.players[pid].lines = 0;
+                        gs.players[pid].rematch = false;
+                        // Give everyone a fresh 10x10 board if they haven't generated one yet
+                        if (pid !== myClientId && !gs.players[pid].rematch) {
+                            gs.players[pid].board = generateBoard100();
+                        }
+                    }
+                });
+            }
+            broadcastAuthoritativeState();
+        }
+
+        // --- Leave Room ---
+        window.leaveRoom = () => {
+            if (state.roomCode && !firebaseAvailable && state.role === 'guest') {
+                sendToHost('PLAYER_LEAVE', {});
+            }
+            stopBackgroundLoops();
+            if (unsubFirestore) { unsubFirestore(); unsubFirestore = null; }
+            if (peerInstance) { try { peerInstance.destroy(); } catch (e) {} peerInstance = null; }
+            if (broadcastChannel) { broadcastChannel.close(); broadcastChannel = null; }
+            hostConnections.clear();
+            guestToHostConn = null;
+
+            state.roomCode = null;
+            state.role = null;
+            state.gameState = null;
+            state.lastCalledCount = 0;
+            state.myLinesCount = 0;
+            state.winningCells.clear();
+
+            updateUrlParam(null);
+            document.getElementById('gameOverModal').classList.add('hidden');
+            document.getElementById('createRoomBtn').disabled = false;
+            document.getElementById('joinRoomBtn').disabled = false;
+            updateConnectionDiagnostics(
+                firebaseAvailable ? 'Cloud Multi-Player Sync Ready' : 'Multi-Peer Live Mesh Ready',
+                'emerald'
+            );
+            switchView('viewHome');
+        };
+
+        // ============================================================
+        // 6. 10x10 BINGO EVALUATION (10 Rows + 10 Cols + 2 Diagonals)
+        // ============================================================
+        const LINES_10X10 = (() => {
+            const lines = [];
+            // 10 Rows
+            for (let r = 0; r < 10; r++) {
+                const row = [];
+                for (let c = 0; c < 10; c++) row.push(r * 10 + c);
+                lines.push(row);
+            }
+            // 10 Columns
+            for (let c = 0; c < 10; c++) {
+                const col = [];
+                for (let r = 0; r < 10; r++) col.push(r * 10 + c);
+                lines.push(col);
+            }
+            // 2 Main Diagonals
+            const diag1 = [], diag2 = [];
+            for (let i = 0; i < 10; i++) {
+                diag1.push(i * 10 + i);
+                diag2.push(i * 10 + (9 - i));
+            }
+            lines.push(diag1, diag2);
+            return lines;
+        })();
+
+        function evaluateBoard100(board, calledSet) {
+            let completedLines = 0;
+            const winningIndices = new Set();
+
+            for (const line of LINES_10X10) {
+                if (line.every(idx => calledSet.has(board[idx]))) {
+                    completedLines++;
+                    line.forEach(idx => winningIndices.add(idx));
+                }
+            }
+            return { completedLines, winningIndices };
+        }
+
+        // ============================================================
+        // 7. UI RENDERING (LOBBY, 10x10 GRID, LEADERBOARD & PODIUM)
+        // ============================================================
+        function applyRemoteGameState(data) {
+            state.gameState = data;
+
+            const myRecord = data.players?.[myClientId];
+            if (myRecord && Array.isArray(myRecord.board) && myRecord.board.length === 100) {
+                state.myBoard = myRecord.board;
+            }
+
+            // Floating reaction notification
+            if (data.lastEvent && data.lastEvent.type === 'REACTION' && data.lastEvent.id !== state.lastReactionId) {
+                state.lastReactionId = data.lastEvent.id;
+                triggerFloatingReaction(data.lastEvent.text, data.lastEvent.senderName);
+                if (data.lastEvent.senderId !== myClientId) sounds.notify();
+            }
+
+            if (data.status === 'lobby') {
+                document.getElementById('gameOverModal').classList.add('hidden');
+                renderLobby(data);
+                switchView('viewLobby');
+            } else if (data.status === 'playing' || data.status === 'finished') {
+                renderGame(data);
+                switchView('viewGame');
+            }
+        }
+
+        function renderLobbyBoard() {
+            const grid = document.getElementById('lobbyBoardGrid');
+            grid.innerHTML = state.myBoard.map(num => `
+                <div class="bingo-tile-10 rounded-lg bg-slate-900/90 border border-slate-700/80 flex items-center justify-center font-display font-bold text-xs sm:text-sm text-slate-200 shadow-sm">
+                    ${num}
+                </div>
+            `).join('');
+        }
+
+        function renderLobby(data) {
+            document.getElementById('lobbyRoomCode').textContent = data.roomCode;
+            const order = data.playerOrder || [];
+            document.getElementById('lobbyPlayerCount').textContent = order.length;
+
+            // Render Live Roster
+            const rosterEl = document.getElementById('lobbyRosterList');
+            rosterEl.innerHTML = order.map((pid, idx) => {
+                const p = data.players[pid];
+                if (!p) return '';
+                const isHost = pid === data.hostId;
+                const isMe = pid === myClientId;
+                const grad = AVATAR_COLORS[p.colorIdx % AVATAR_COLORS.length];
+
+                return `
+                    <div class="flex items-center justify-between p-2.5 rounded-2xl bg-slate-900/70 border ${isMe ? 'border-indigo-500/50' : 'border-slate-800'}">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <div class="w-8 h-8 rounded-full bg-gradient-to-br ${grad} flex items-center justify-center text-white font-bold text-xs shrink-0 shadow">
+                                ${idx + 1}
+                            </div>
+                            <div class="truncate">
+                                <p class="font-bold text-xs sm:text-sm text-white truncate">
+                                    ${p.name} ${isMe ? '<span class="text-indigo-400">(You)</span>' : ''}
+                                </p>
+                                <p class="text-[10px] text-slate-400">${isHost ? 'Room Host' : 'Player'}</p>
+                            </div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full ${p.online !== false ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'} text-[10px] font-semibold flex items-center gap-1 shrink-0">
+                            <span class="w-1.5 h-1.5 rounded-full ${p.online !== false ? 'bg-emerald-400' : 'bg-amber-400'}"></span>
+                            ${p.online !== false ? 'Ready' : 'Offline'}
+                        </span>
+                    </div>
+                `;
+            }).join('');
+
+            // Start Button State
+            const startBtn = document.getElementById('startGameBtn');
+            const startBtnText = document.getElementById('startGameBtnText');
+            const canStart = order.length >= 2;
+
+            if (state.role === 'host') {
+                if (canStart) {
+                    startBtn.disabled = false;
+                    startBtn.className = 'w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-display font-extrabold text-base sm:text-lg shadow-lg shadow-emerald-500/25 transition flex items-center justify-center gap-2 cursor-pointer';
+                    startBtnText.textContent = `Start Match (${order.length} Players)`;
+                } else {
+                    startBtn.disabled = true;
+                    startBtn.className = 'w-full py-3.5 px-5 rounded-2xl bg-slate-800 text-slate-500 font-display font-extrabold text-base flex items-center justify-center gap-2 cursor-not-allowed';
+                    startBtnText.textContent = 'Need at least 2 players...';
+                }
+            } else {
+                startBtn.disabled = true;
+                startBtn.className = 'w-full py-3.5 px-5 rounded-2xl bg-slate-800 text-indigo-300 font-display font-bold text-sm sm:text-base flex items-center justify-center gap-2';
+                startBtnText.textContent = `Waiting for Host to Start (${order.length} ready)...`;
+            }
+
+            // Host vs Guest Settings Visibility
+            const isHost = state.role === 'host';
+            document.getElementById('hostSettingsBox').classList.toggle('hidden', !isHost);
+            document.getElementById('guestSettingsInfo').classList.toggle('hidden', isHost);
+
+            document.querySelectorAll('.mode-btn').forEach(btn => {
+                const active = btn.dataset.mode === data.mode;
+                btn.className = active
+                    ? 'mode-btn py-2 px-2 rounded-xl text-xs font-bold border transition bg-indigo-600/30 border-indigo-500 text-white'
+                    : 'mode-btn py-2 px-2 rounded-xl text-xs font-bold border transition bg-slate-900/60 border-slate-700 text-slate-400 hover:text-white';
+            });
+
+            document.querySelectorAll('.turnmode-btn').forEach(btn => {
+                const active = btn.dataset.turnmode === data.turnMode;
+                btn.className = active
+                    ? 'turnmode-btn py-2 px-2 rounded-xl text-[11px] font-bold border transition bg-indigo-600/30 border-indigo-500 text-white'
+                    : 'turnmode-btn py-2 px-2 rounded-xl text-[11px] font-bold border transition bg-slate-900/60 border-slate-700 text-slate-400 hover:text-white';
+            });
+
+            document.getElementById('guestModeLabel').textContent = getModeLabel(data.mode);
+            document.getElementById('guestTurnModeLabel').textContent = getTurnModeLabel(data.turnMode);
+
+            renderLobbyBoard();
+        }
+
+        window.toggleMasterBoard = () => {
+            state.showMasterBoard = !state.showMasterBoard;
+            document.getElementById('masterCallBoardContainer').classList.toggle('hidden', !state.showMasterBoard);
+            if (state.gameState) renderMasterCallBoard(new Set(state.gameState.calledNumbers || []));
+        };
+
+        window.highlightSearchedNumber = () => {
+            const val = parseInt(document.getElementById('findNumberInput').value, 10);
+            state.highlightedSearchNum = (!isNaN(val) && val >= 1 && val <= 100) ? val : null;
+            if (state.gameState) renderGame(state.gameState);
+        };
+
+        function renderMasterCallBoard(calledSet) {
+            const grid = document.getElementById('masterCallGrid');
+            let html = '';
+            for (let n = 1; n <= 100; n++) {
+                const isCalled = calledSet.has(n);
+                html += `
+                    <div class="aspect-square rounded flex items-center justify-center text-[10px] font-bold ${
+                        isCalled
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'bg-slate-900/80 text-slate-500 border border-slate-800/80'
+                    }">
+                        ${n}
+                    </div>
+                `;
+            }
+            grid.innerHTML = html;
+        }
+
+        function renderGame(data) {
+            const calledNumbers = data.calledNumbers || [];
+            const calledSet = new Set(calledNumbers);
+            const targetLines = getGoalTarget(data.mode);
+
+            const prevLines = state.myLinesCount;
+            const { completedLines, winningIndices } = evaluateBoard100(state.myBoard, calledSet);
+            state.myLinesCount = completedLines;
+            state.winningCells = winningIndices;
+
+            if (calledNumbers.length > state.lastCalledCount) {
+                state.lastCalledCount = calledNumbers.length;
+                if (completedLines > prevLines) {
+                    sounds.lineComplete();
+                } else {
+                    sounds.stamp();
+                }
+            }
+
+            // Determine if it's currently my turn to pick
+            let isMyTurn = false;
+            if (data.status === 'playing') {
+                if (data.turnMode === 'roundrobin' && data.currentTurnPlayerId === myClientId) isMyTurn = true;
+                if (data.turnMode === 'host' && state.role === 'host') isMyTurn = true;
+            }
+
+            // Update Turn Banner
+            const banner = document.getElementById('turnBanner');
+            const activePlayer = data.players?.[data.currentTurnPlayerId];
+            if (data.status === 'finished') {
+                banner.className = 'flex-1 rounded-2xl p-3 sm:p-3.5 text-center font-display font-bold text-sm sm:text-base bg-slate-800 border-slate-700 text-slate-300 flex items-center justify-center gap-2';
+                banner.textContent = 'Match Completed!';
+            } else if (data.turnMode === 'auto') {
+                banner.className = 'flex-1 rounded-2xl p-3 sm:p-3.5 text-center font-display font-bold text-sm sm:text-base bg-indigo-950/80 border-indigo-500/40 text-indigo-200 flex items-center justify-center gap-2';
+                banner.innerHTML = '<i class="ph ph-robot text-lg text-amber-400 animate-bounce"></i> Auto-Caller Active — Drawing every 3.5s';
+            } else if (isMyTurn) {
+                banner.className = 'flex-1 rounded-2xl p-3 sm:p-3.5 text-center font-display font-extrabold text-sm sm:text-base bg-gradient-to-r from-indigo-600/90 via-purple-600/90 to-pink-600/90 border-indigo-400 text-white turn-glow flex items-center justify-center gap-2';
+                banner.innerHTML = '🎯 YOUR TURN! Tap any uncalled number (1–100)';
+            } else {
+                const turnName = data.turnMode === 'host'
+                    ? (data.players?.[data.hostId]?.name || 'Host')
+                    : (activePlayer?.name || 'Opponent');
+                banner.className = 'flex-1 rounded-2xl p-3 sm:p-3.5 text-center font-display font-semibold text-sm sm:text-base bg-slate-800/85 border-slate-700 text-slate-300 flex items-center justify-center gap-2';
+                banner.innerHTML = `⏳ Waiting for <span class="text-pink-300 font-bold">${turnName}</span> to pick...`;
+            }
+
+            // Last Called Number Box
+            const lastBox = document.getElementById('lastCalledNumberBox');
+            const lastByText = document.getElementById('lastCalledByText');
+            const lastNum = calledNumbers.length > 0 ? calledNumbers[calledNumbers.length - 1] : null;
+            if (lastNum !== null) {
+                lastBox.textContent = lastNum;
+                lastBox.className = 'w-11 h-11 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 border-2 border-indigo-300 flex items-center justify-center font-display font-black text-xl text-white shadow-lg animate-stamp';
+                const byName = data.lastEvent?.type === 'CALL' ? data.lastEvent.byName : 'Caller';
+                lastByText.textContent = `by ${byName}`;
+            } else {
+                lastBox.textContent = '--';
+                lastBox.className = 'w-11 h-11 rounded-xl bg-slate-900 border-2 border-slate-700 flex items-center justify-center font-display font-black text-xl text-slate-400';
+                lastByText.textContent = 'None yet';
+            }
+
+            // Update My Line Progress Pill
+            document.getElementById('myLinesBadge').textContent = `${completedLines} / ${targetLines}`;
+            document.getElementById('leaderboardGoalBadge').textContent = `Goal: ${getModeLabel(data.mode)}`;
+            document.getElementById('calledCountText').textContent = calledNumbers.length;
+
+            // Recent Numbers Ticker (Last 8 numbers)
+            const recentStrip = document.getElementById('recentNumbersStrip');
+            if (calledNumbers.length === 0) {
+                recentStrip.innerHTML = '<span class="text-xs text-slate-500 italic">Waiting for first number...</span>';
+            } else {
+                const recent = calledNumbers.slice(-8).reverse();
+                recentStrip.innerHTML = recent.map((n, idx) => `
+                    <span class="w-7 h-7 rounded-lg flex items-center justify-center font-display font-bold text-xs shrink-0 ${
+                        idx === 0
+                            ? 'bg-amber-500 text-slate-950 font-black shadow'
+                            : 'bg-slate-800 text-slate-300 border border-slate-700'
+                    }">${n}</span>
+                `).join('');
+            }
+
+            if (state.showMasterBoard) {
+                renderMasterCallBoard(calledSet);
+            }
+
+            // Render Live Multiplayer Leaderboard (Sorted by lines descending)
+            const rankedPlayers = (data.playerOrder || [])
+                .map(pid => data.players[pid])
+                .filter(Boolean)
+                .sort((a, b) => (b.lines || 0) - (a.lines || 0));
+
+            const lbEl = document.getElementById('liveLeaderboardList');
+            lbEl.innerHTML = rankedPlayers.map((p, rankIdx) => {
+                const isMe = p.id === myClientId;
+                const isTheirTurn = data.status === 'playing' && (
+                    (data.turnMode === 'roundrobin' && data.currentTurnPlayerId === p.id) ||
+                    (data.turnMode === 'host' && p.id === data.hostId)
+                );
+                const grad = AVATAR_COLORS[p.colorIdx % AVATAR_COLORS.length];
+
+                return `
+                    <div class="flex items-center justify-between p-2 rounded-xl border transition ${
+                        isTheirTurn
+                            ? 'bg-indigo-950/70 border-indigo-500/60 shadow-sm'
+                            : isMe
+                                ? 'bg-slate-900/80 border-slate-700'
+                                : 'bg-slate-900/45 border-slate-800/80'
+                    }">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="text-[11px] font-mono font-bold text-slate-500 w-4 text-center">${rankIdx + 1}</span>
+                            <div class="w-6 h-6 rounded-full bg-gradient-to-br ${grad} flex items-center justify-center text-white font-bold text-[10px] shrink-0">
+                                ${p.name.charAt(0).toUpperCase()}
+                            </div>
+                            <span class="text-xs font-bold text-white truncate">
+                                ${p.name} ${isMe ? '<span class="text-indigo-400 font-normal">(You)</span>' : ''}
+                            </span>
+                            ${isTheirTurn ? '<span class="px-1.5 py-0.5 rounded bg-indigo-500 text-white text-[9px] font-extrabold uppercase tracking-wider shrink-0">Turn</span>' : ''}
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <span class="text-xs font-display font-extrabold ${p.lines >= targetLines ? 'text-emerald-400' : 'text-amber-300'}">
+                                ${p.lines || 0}/${targetLines}
+                            </span>
+                            <span class="w-2 h-2 rounded-full ${p.online !== false ? 'bg-emerald-400' : 'bg-slate-600'}" title="${p.online !== false ? 'Online' : 'Offline'}"></span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            // Host Skip Turn button visibility
+            const showSkip = state.role === 'host' && data.status === 'playing' && data.turnMode === 'roundrobin';
+            document.getElementById('hostSkipTurnBox').classList.toggle('hidden', !showSkip);
+
+            // Render 10x10 Interactive Grid (100 Squares)
+            const grid = document.getElementById('gameBoardGrid');
+            grid.innerHTML = state.myBoard.map((num, idx) => {
+                const isMarked = calledSet.has(num);
+                const isWinCell = winningIndices.has(idx);
+                const isLastCalled = lastNum === num;
+                const isSearched = state.highlightedSearchNum === num;
+
+                let tileClasses = 'bingo-tile-10 rounded-lg sm:rounded-xl flex items-center justify-center font-display font-extrabold text-xs sm:text-base relative ';
+
+                if (isWinCell) {
+                    tileClasses += 'marked bg-gradient-to-br from-emerald-500 to-teal-600 border border-emerald-300 text-white shadow-md shadow-emerald-500/25';
+                } else if (isMarked) {
+                    tileClasses += 'marked bg-indigo-600/90 border border-indigo-400/80 text-white';
+                } else if (isMyTurn) {
+                    tileClasses += 'bg-slate-800/90 hover:bg-slate-700 border border-slate-600/80 hover:border-indigo-400 text-slate-100 cursor-pointer';
+                } else {
+                    tileClasses += 'bg-slate-900/85 border border-slate-800 text-slate-400 cursor-not-allowed';
+                }
+
+                if (isSearched) {
+                    tileClasses += ' ring-2 ring-amber-400 scale-105 z-10';
+                }
+
+                const clickAttr = (!isMarked && isMyTurn) ? `onclick="selectNumber(${num})"` : '';
+
+                return `
+                    <button ${clickAttr} class="${tileClasses}">
+                        <span>${num}</span>
+                        ${isLastCalled ? `<span class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-300 animate-ping"></span>` : ''}
+                    </button>
+                `;
+            }).join('');
+
+            if (data.status === 'finished') {
+                showGameOverModal(data, rankedPlayers);
+            } else {
+                document.getElementById('gameOverModal').classList.add('hidden');
+            }
+        }
+
+        // --- Victory / Podium Modal ---
+        let victoryCelebrated = false;
+        function showGameOverModal(data, rankedPlayers) {
+            const modal = document.getElementById('gameOverModal');
+            if (modal.classList.contains('hidden')) {
+                victoryCelebrated = false;
+            }
+            modal.classList.remove('hidden');
+
+            const winnerIds = data.winnerIds || [];
+            const iWon = winnerIds.includes(myClientId);
+            const primaryWinnerName = data.players?.[winnerIds[0]]?.name || rankedPlayers[0]?.name || 'Champion';
+
+            const iconBox = document.getElementById('resultIconBox');
+            const title = document.getElementById('resultTitle');
+            const subtitle = document.getElementById('resultSubtitle');
+
+            if (iWon) {
+                iconBox.className = 'w-20 h-20 rounded-3xl mx-auto mb-4 flex items-center justify-center text-4xl shadow-lg bg-gradient-to-br from-amber-400 to-orange-500';
+                iconBox.textContent = '🏆';
+                title.textContent = 'BINGO! YOU WIN!';
+                subtitle.textContent = `You reached ${getModeLabel(data.mode)} first!`;
+                if (!victoryCelebrated) {
+                    victoryCelebrated = true;
+                    sounds.win();
+                    if (typeof confetti === 'function') {
+                        confetti({ particleCount: 140, spread: 85, origin: { y: 0.6 } });
+                    }
+                }
+            } else {
+                iconBox.className = 'w-20 h-20 rounded-3xl mx-auto mb-4 flex items-center justify-center text-4xl shadow-lg bg-slate-800 border border-slate-700';
+                iconBox.textContent = '👑';
+                title.textContent = `${primaryWinnerName} Wins!`;
+                subtitle.textContent = 'Great game! Ready for another round?';
+                if (!victoryCelebrated) {
+                    victoryCelebrated = true;
+                    sounds.lose();
+                }
+            }
+
+            // Populate Final Standings
+            const targetLines = getGoalTarget(data.mode);
+            document.getElementById('finalStandingsList').innerHTML = rankedPlayers.map((p, idx) => {
+                const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+                return `
+                    <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/70 text-xs">
+                        <div class="flex items-center gap-2 font-bold text-white">
+                            <span>${medal}</span>
+                            <span>${p.name} ${p.id === myClientId ? '(You)' : ''}</span>
+                        </div>
+                        <span class="font-display font-extrabold text-indigo-300">${p.lines || 0} / ${targetLines} Lines</span>
+                    </div>
+                `;
+            }).join('');
+
+            const rematchBtnText = document.getElementById('rematchBtnText');
+            if (state.role === 'host') {
+                rematchBtnText.textContent = 'Start New Round (All Players)';
+            } else {
+                const meReady = data.players?.[myClientId]?.rematch;
+                rematchBtnText.textContent = meReady ? 'Ready! Waiting for Host...' : 'Ready for Next Round';
+            }
+        }
+    </script>
+</body>
+</html>
